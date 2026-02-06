@@ -191,4 +191,24 @@ public final class S3AccessPointHostnameParser {
         }
         return ACCESS_POINT_ALIAS_PATTERN.matcher(hostname).matches();
     }
+
+    /**
+     * Determines if the hostname is an FSx-backed Access Point alias.
+     * <p>
+     * FSx-backed Access Points (FSx for NetApp ONTAP and FSx for OpenZFS) use
+     * the {@code -ext-s3alias} suffix in their alias hostname, while standard
+     * S3 bucket-backed Access Points use the {@code -s3alias} suffix.
+     *
+     * @param hostname The hostname to check
+     * @return true if the hostname matches the FSx-backed Access Point alias pattern
+     */
+    public static boolean isFsxBackedAccessPoint(final String hostname) {
+        if(hostname == null) {
+            return false;
+        }
+        // FSx-backed Access Points have -ext-s3alias suffix
+        // Standard S3 bucket-backed Access Points have -s3alias suffix (without -ext-)
+        return ACCESS_POINT_ALIAS_PATTERN.matcher(hostname).matches()
+                && hostname.contains("-ext-s3alias");
+    }
 }

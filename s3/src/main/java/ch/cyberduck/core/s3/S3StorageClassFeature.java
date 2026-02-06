@@ -47,6 +47,18 @@ public class S3StorageClassFeature implements Redundancy {
 
     @Override
     public String getDefault(final Path file) {
+        // Check if connected via FSx-backed Access Point
+        final String hostname = session.getHost().getHostname();
+        if(S3AccessPointHostnameParser.isFsxBackedAccessPoint(hostname)) {
+            // FSx-backed Access Points require FSx-specific storage class
+            // Default to FSX_ONTAP as it's the most common FSx type with S3 Access Points
+            // Users can override this in preferences if using FSx for OpenZFS
+            final String fsxStorageClass = HostPreferencesFactory.get(session.getHost()).getProperty("s3.fsx.storage.class");
+            if(fsxStorageClass != null && !fsxStorageClass.isEmpty()) {
+                return fsxStorageClass;
+            }
+            return "FSX_ONTAP";
+        }
         return HostPreferencesFactory.get(session.getHost()).getProperty("s3.storage.class");
     }
 

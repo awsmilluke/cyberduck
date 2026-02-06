@@ -71,7 +71,7 @@
         </array>
         <key>Properties</key>
         <array>
-            <string>s3.storage.class.options=STANDARD INTELLIGENT_TIERING STANDARD_IA ONEZONE_IA REDUCED_REDUNDANCY GLACIER GLACIER_IR DEEP_ARCHIVE</string>
+            <string>s3.storage.class.options=STANDARD INTELLIGENT_TIERING STANDARD_IA ONEZONE_IA REDUCED_REDUNDANCY GLACIER GLACIER_IR DEEP_ARCHIVE FSX_ONTAP FSX_OPENZFS</string>
         </array>
     </dict>
 </plist>
