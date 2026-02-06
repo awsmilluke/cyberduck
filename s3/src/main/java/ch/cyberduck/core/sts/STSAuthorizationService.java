@@ -72,16 +72,42 @@ public class STSAuthorizationService {
     private final HostPreferences preferences;
 
     public STSAuthorizationService(final Host bookmark, final X509TrustManager trust, final X509KeyManager key, final PasswordCallback prompt) {
+        this(bookmark, trust, key, prompt, null);
+    }
+
+    /**
+     * Constructor with optional region for regional STS endpoint.
+     *
+     * @param bookmark The host bookmark
+     * @param trust    Trust manager
+     * @param key      Key manager
+     * @param prompt   Password callback
+     * @param region   Optional region for regional STS endpoint (e.g., "us-east-1")
+     */
+    public STSAuthorizationService(final Host bookmark, final X509TrustManager trust, final X509KeyManager key, final PasswordCallback prompt, final String region) {
         this.bookmark = bookmark;
+        final String stsEndpoint = determineSTSEndpoint(bookmark, region);
         this.service = AWSSecurityTokenServiceClientBuilder
                 .standard()
-                .withEndpointConfiguration(new AwsClientBuilder.EndpointConfiguration(bookmark.getProtocol().getSTSEndpoint(), null))
+                .withEndpointConfiguration(new AwsClientBuilder.EndpointConfiguration(stsEndpoint, region))
                 .withCredentials(new AWSStaticCredentialsProvider(new AnonymousAWSCredentials()))
                 .withClientConfiguration(new CustomClientConfiguration(bookmark,
-                        new ThreadLocalHostnameDelegatingTrustManager(trust, bookmark.getProtocol().getSTSEndpoint()), key))
+                        new ThreadLocalHostnameDelegatingTrustManager(trust, stsEndpoint), key))
                 .build();
         this.prompt = prompt;
         this.preferences = HostPreferencesFactory.get(bookmark);
+    }
+
+    /**
+     * Determines the STS endpoint to use, preferring regional endpoints when a region is specified.
+     */
+    private static String determineSTSEndpoint(final Host bookmark, final String region) {
+        if(StringUtils.isNotBlank(region)) {
+            // Use regional STS endpoint
+            return String.format("https://sts.%s.amazonaws.com/", region);
+        }
+        // Fall back to protocol's default STS endpoint
+        return bookmark.getProtocol().getSTSEndpoint();
     }
 
     /**

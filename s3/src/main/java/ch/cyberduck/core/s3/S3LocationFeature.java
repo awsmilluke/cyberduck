@@ -76,6 +76,13 @@ public class S3LocationFeature implements Location {
     }
 
     protected Name getLocation(final String bucketname) throws BackgroundException {
+        // For Access Point connections, extract region from hostname
+        if(S3AccessPointHostnameParser.isAccessPointHostname(session.getHost().getHostname())) {
+            final String region = S3AccessPointHostnameParser.extractRegion(session.getHost().getHostname());
+            if(region != null) {
+                return new S3Region(region);
+            }
+        }
         if(StringUtils.isNotBlank(session.getHost().getRegion())) {
             return new S3Region(session.getHost().getRegion());
         }

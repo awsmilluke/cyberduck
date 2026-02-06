@@ -268,4 +268,39 @@ public class S3SessionTest extends AbstractS3Test {
     public void testVpcHostname() {
         assertEquals("eu-west-1", SignatureUtils.awsRegionForRequest(URI.create("https://vpce-1.s3.eu-west-1.vpce.amazonaws.com")));
     }
+
+    @Test
+    public void testIsAwsHostnameAccessPoint() {
+        assertTrue(S3Session.isAwsHostname("my-access-point-123456789012.s3-accesspoint.us-west-2.amazonaws.com"));
+    }
+
+    @Test
+    public void testIsAwsHostnameAccessPointDualstack() {
+        assertTrue(S3Session.isAwsHostname("my-access-point-123456789012.s3-accesspoint.dualstack.us-west-2.amazonaws.com"));
+    }
+
+    @Test
+    public void testIsAwsHostnameAccessPointChina() {
+        assertTrue(S3Session.isAwsHostname("my-access-point-123456789012.s3-accesspoint.cn-north-1.amazonaws.com.cn"));
+    }
+
+    @Test
+    public void testIsAwsHostnameAccessPointAlias() {
+        assertTrue(S3Session.isAwsHostname("myalias-s3alias.s3.us-west-2.amazonaws.com"));
+    }
+
+    @Test
+    public void testIsAccessPointHostnameTrue() {
+        assertTrue(S3Session.isAccessPointHostname("my-access-point-123456789012.s3-accesspoint.us-west-2.amazonaws.com"));
+    }
+
+    @Test
+    public void testIsAccessPointHostnameFalse() {
+        assertFalse(S3Session.isAccessPointHostname("mybucket.s3.us-west-2.amazonaws.com"));
+    }
+
+    @Test
+    public void testIsAccessPointHostnameDefaultS3() {
+        assertFalse(S3Session.isAccessPointHostname("s3.amazonaws.com"));
+    }
 }

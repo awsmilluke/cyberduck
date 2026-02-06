@@ -87,15 +87,25 @@ public class S3AWS4SignatureRequestInterceptor implements HttpRequestInterceptor
             if(null == region) {
                 final HttpHost host = (HttpHost) context.getAttribute(HttpCoreContext.HTTP_TARGET_HOST);
                 if(host != null) {
-                    try {
-                        region = SignatureUtils.awsRegionForRequest(new URI(host.toURI()));
-                        log.debug("Determined region {} from URI {}", region, host.toURI());
+                    // First try to extract region from Access Point hostname
+                    final String accessPointRegion = S3AccessPointHostnameParser.extractRegion(host.getHostName());
+                    if(accessPointRegion != null) {
+                        region = accessPointRegion;
+                        log.debug("Determined region {} from Access Point hostname {}", region, host.getHostName());
                     }
-                    catch(URISyntaxException e) {
-                        throw new IOException(e);
+                    else {
+                        // Fall back to existing region extraction for bucket hostnames
+                        try {
+                            region = SignatureUtils.awsRegionForRequest(new URI(host.toURI()));
+                            log.debug("Determined region {} from URI {}", region, host.toURI());
+                        }
+                        catch(URISyntaxException e) {
+                            throw new IOException(e);
+                        }
                     }
                 }
-                if(region != null) {
+                // Cache the region for future requests
+                if(region != null && StringUtils.isNotBlank(bucketName)) {
                     log.debug("Cache region {} for bucket {}", region, bucketName);
                     session.getClient().getRegionEndpointCache().putRegionForBucketName(bucketName, region);
                 }

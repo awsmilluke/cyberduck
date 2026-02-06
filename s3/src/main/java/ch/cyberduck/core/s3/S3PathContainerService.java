@@ -31,6 +31,11 @@ public class S3PathContainerService extends DirectoryDelimiterPathContainerServi
 
     @Override
     public boolean isContainer(final Path file) {
+        // For Access Point connections, there's no bucket container in the path
+        // The Access Point itself represents the bucket
+        if(S3AccessPointHostnameParser.isAccessPointHostname(host.getHostname())) {
+            return false;
+        }
         if(StringUtils.isEmpty(RequestEntityRestStorageService.findBucketInHostname(host))) {
             return super.isContainer(file);
         }

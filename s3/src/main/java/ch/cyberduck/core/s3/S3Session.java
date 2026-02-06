@@ -303,6 +303,25 @@ public class S3Session extends HttpSession<RequestEntityRestStorageService> {
     public void login(final LoginCallback prompt, final CancelCallback cancel) throws BackgroundException {
         final Credentials credentials = authentication.get();
         final Path home = new DelegatingHomeFeature(new DefaultPathHomeFeature(host)).find();
+        
+        // Check if connecting via Access Point
+        if(S3AccessPointHostnameParser.isAccessPointHostname(host.getHostname())) {
+            // Extract region from Access Point hostname for regional STS endpoint
+            final String region = S3AccessPointHostnameParser.extractRegion(host.getHostname());
+            if(!credentials.isAnonymousLogin()) {
+                // Verify credentials using STS GetCallerIdentity with regional endpoint
+                new STSAuthorizationService(host, trust, key, prompt, region).getCallerIdentity(credentials);
+            }
+            // Cache region from Access Point hostname
+            if(region != null) {
+                log.debug("Set region to {} from Access Point hostname", region);
+                preferences.setProperty("s3.location", region);
+            }
+            // For Access Points, we've verified credentials via STS
+            // Skip object listing during login - it will happen when browsing
+            return;
+        }
+        
         if(S3Session.isAwsHostname(host.getHostname(), false)) {
             if(StringUtils.isEmpty(RequestEntityRestStorageService.findBucketInHostname(host))) {
                 if(!credentials.isAnonymousLogin()) {
@@ -327,11 +346,49 @@ public class S3Session extends HttpSession<RequestEntityRestStorageService> {
         }
     }
 
+    /**
+     * Determines if the hostname is a valid AWS S3 hostname.
+     * <p>
+     * This method checks if the hostname matches any of the following patterns:
+     * <ul>
+     *   <li>Standard S3 bucket hostnames (e.g., s3.amazonaws.com, bucket.s3.region.amazonaws.com)</li>
+     *   <li>S3 Access Point hostnames (e.g., name-accountid.s3-accesspoint.region.amazonaws.com)</li>
+     *   <li>S3 Access Point alias hostnames (e.g., alias-s3alias.s3.region.amazonaws.com)</li>
+     *   <li>China region hostnames (ending in .amazonaws.com.cn)</li>
+     * </ul>
+     *
+     * @param hostname The hostname to check
+     * @return true if the hostname is a valid AWS S3 hostname (including China regions)
+     */
     public static boolean isAwsHostname(final String hostname) {
         return isAwsHostname(hostname, true);
     }
 
+    /**
+     * Determines if the hostname is a valid AWS S3 hostname.
+     * <p>
+     * This method checks if the hostname matches any of the following patterns:
+     * <ul>
+     *   <li>Standard S3 bucket hostnames (e.g., s3.amazonaws.com, bucket.s3.region.amazonaws.com)</li>
+     *   <li>S3 Access Point hostnames (e.g., name-accountid.s3-accesspoint.region.amazonaws.com)</li>
+     *   <li>S3 Access Point alias hostnames (e.g., alias-s3alias.s3.region.amazonaws.com)</li>
+     *   <li>China region hostnames (ending in .amazonaws.com.cn) - only when cn parameter is true</li>
+     * </ul>
+     *
+     * @param hostname The hostname to check
+     * @param cn       If true, also matches China region hostnames (.amazonaws.com.cn);
+     *                 if false, excludes China region hostnames
+     * @return true if the hostname is a valid AWS S3 hostname
+     */
     public static boolean isAwsHostname(final String hostname, boolean cn) {
+        // Check for Access Point hostname first
+        if(S3AccessPointHostnameParser.isAccessPointHostname(hostname)) {
+            if(cn) {
+                return true;
+            }
+            return !S3AccessPointHostnameParser.isChinaRegion(hostname);
+        }
+        // Existing bucket hostname patterns (unchanged)
         if(cn) {
             // Matches s3.amazonaws.com
             // Matches s3.cn-north-1.amazonaws.com.cn
@@ -340,6 +397,16 @@ public class S3Session extends HttpSession<RequestEntityRestStorageService> {
             return hostname.matches("([a-z0-9\\-]+\\.)?s3(\\.dualstack)?(\\.[a-z0-9\\-]+)?(\\.vpce)?\\.amazonaws\\.com(\\.cn)?");
         }
         return hostname.matches("([a-z0-9\\-]+\\.)?s3(\\.dualstack)?(\\.[a-z0-9\\-]+)?(\\.vpce)?\\.amazonaws\\.com");
+    }
+
+    /**
+     * Determines if the hostname is an S3 Access Point hostname.
+     *
+     * @param hostname The hostname to check
+     * @return true if the hostname matches any Access Point pattern
+     */
+    public static boolean isAccessPointHostname(final String hostname) {
+        return S3AccessPointHostnameParser.isAccessPointHostname(hostname);
     }
 
     @Override

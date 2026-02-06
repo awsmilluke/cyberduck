@@ -134,85 +134,132 @@ public class RequestEntityRestStorageService extends RestS3Service {
         //
     }
 
+    /**
+     * Sets up an HTTP connection for the given S3 operation.
+     * <p>
+     * This method delegates to {@link #setupConnection(HTTP_METHOD, String, String, Map)}.
+     *
+     * @param method           The HTTP method name (GET, PUT, POST, DELETE, HEAD)
+     * @param bucketName       The name of the S3 bucket
+     * @param objectKey        The key of the S3 object (may be null)
+     * @param requestParameters Additional request parameters (may be null)
+     * @return The configured HTTP request
+     * @throws S3ServiceException If an error occurs setting up the connection
+     */
     protected HttpUriRequest setupConnection(final String method, final String bucketName,
                                              final String objectKey, final Map<String, String> requestParameters) throws S3ServiceException {
         return this.setupConnection(HTTP_METHOD.valueOf(method), bucketName, objectKey, requestParameters);
     }
 
+    /**
+     * Sets up an HTTP connection for the given S3 operation.
+     * <p>
+     * This method handles both standard S3 bucket connections and S3 Access Point connections:
+     * <ul>
+     *   <li>For Access Point hostnames: Uses the hostname directly without modification.
+     *       The Access Point hostname already contains all necessary routing information.</li>
+     *   <li>For standard bucket hostnames: Applies virtual-hosted style URL construction,
+     *       prepending the bucket name to the hostname when appropriate.</li>
+     * </ul>
+     *
+     * @param method           The HTTP method to use
+     * @param bucketName       The name of the S3 bucket
+     * @param objectKey        The key of the S3 object (may be null)
+     * @param requestParameters Additional request parameters (may be null)
+     * @return The configured HTTP request
+     * @throws S3ServiceException If an error occurs setting up the connection
+     */
     @Override
     public HttpUriRequest setupConnection(final HTTP_METHOD method, final String bucketName,
                                           final String objectKey, final Map<String, String> requestParameters) throws S3ServiceException {
         final Host host = session.getHost();
         final PreferencesReader preferences = HostPreferencesFactory.get(host);
+        
+        // Check if this is an Access Point connection
+        final boolean isAccessPoint = S3AccessPointHostnameParser.isAccessPointHostname(host.getHostname());
+        
         // Hostname taking into account transfer acceleration and bucket region
         String endpoint = host.getHostname();
-        // Apply default configuration
-        if(S3Session.isAwsHostname(host.getHostname(), false)) {
-            if(StringUtils.isNotBlank(bucketName)) {
-                // Only for AWS set endpoint to region specific
-                if(preferences.getBoolean(String.format("s3.transferacceleration.%s.enable", bucketName))) {
-                    // Already set to accelerated endpoint
-                    log.debug("Use accelerated endpoint {}", S3TransferAccelerationService.S3_ACCELERATE_DUALSTACK_HOSTNAME);
-                    endpoint = S3TransferAccelerationService.S3_ACCELERATE_DUALSTACK_HOSTNAME;
-                }
-                else {
-                    // Only attempt to determine region specific endpoint if virtual host style requests are enabled
-                    if(!this.getDisableDnsBuckets()) {
-                        // Check if not already request to query bucket location
-                        if(requestParameters == null || !requestParameters.containsKey("location")) {
-                            try {
-                                // Determine region for bucket using cache
-                                final Location.Name region = new S3LocationFeature(session, regionEndpointCache).getLocation(bucketName);
-                                if(Location.unknown == region) {
-                                    // Missing permission or not supported
-                                    log.warn("Failure determining bucket location for {}", bucketName);
-                                    endpoint = host.getHostname();
+        // Virtual host style endpoint including bucket name
+        String hostname = endpoint;
+        String resource = String.valueOf(Path.DELIMITER);
+        
+        if(isAccessPoint) {
+            // For Access Points, use the hostname directly without modification
+            // The Access Point hostname IS the complete endpoint
+            // Do NOT prepend bucket name - this would corrupt the URL
+            // Do NOT apply region-specific endpoint calculation - Access Point hostname already contains region
+            log.debug("Access Point connection detected, using hostname directly: {}", hostname);
+        }
+        else {
+            // Existing logic for standard bucket connections (unchanged)
+            // Apply default configuration
+            if(S3Session.isAwsHostname(host.getHostname(), false)) {
+                if(StringUtils.isNotBlank(bucketName)) {
+                    // Only for AWS set endpoint to region specific
+                    if(preferences.getBoolean(String.format("s3.transferacceleration.%s.enable", bucketName))) {
+                        // Already set to accelerated endpoint
+                        log.debug("Use accelerated endpoint {}", S3TransferAccelerationService.S3_ACCELERATE_DUALSTACK_HOSTNAME);
+                        endpoint = S3TransferAccelerationService.S3_ACCELERATE_DUALSTACK_HOSTNAME;
+                    }
+                    else {
+                        // Only attempt to determine region specific endpoint if virtual host style requests are enabled
+                        if(!this.getDisableDnsBuckets()) {
+                            // Check if not already request to query bucket location
+                            if(requestParameters == null || !requestParameters.containsKey("location")) {
+                                try {
+                                    // Determine region for bucket using cache
+                                    final Location.Name region = new S3LocationFeature(session, regionEndpointCache).getLocation(bucketName);
+                                    if(Location.unknown == region) {
+                                        // Missing permission or not supported
+                                        log.warn("Failure determining bucket location for {}", bucketName);
+                                        endpoint = host.getHostname();
+                                    }
+                                    else {
+                                        log.debug("Determined region {} for bucket {}", region, bucketName);
+                                        endpoint = createRegionSpecificEndpoint(host, region.getIdentifier());
+                                    }
                                 }
-                                else {
-                                    log.debug("Determined region {} for bucket {}", region, bucketName);
-                                    endpoint = createRegionSpecificEndpoint(host, region.getIdentifier());
+                                catch(BackgroundException e) {
+                                    // Ignore failure reading location for bucket
+                                    log.error("Failure {} determining bucket location for {}", e, bucketName);
+                                    endpoint = createRegionSpecificEndpoint(host, preferences.getProperty("s3.location"));
                                 }
-                            }
-                            catch(BackgroundException e) {
-                                // Ignore failure reading location for bucket
-                                log.error("Failure {} determining bucket location for {}", e, bucketName);
-                                endpoint = createRegionSpecificEndpoint(host, preferences.getProperty("s3.location"));
                             }
                         }
                     }
                 }
-            }
-            else {
-                if(StringUtils.isNotBlank(host.getRegion())) {
-                    // Only attempt to determine region specific endpoint if virtual host style requests are enabled
-                    if(!this.getDisableDnsBuckets()) {
-                        log.debug("Apply default region {} to endpoint", host.getRegion());
-                        // Apply default region
-                        endpoint = createRegionSpecificEndpoint(host, host.getRegion());
+                else {
+                    if(StringUtils.isNotBlank(host.getRegion())) {
+                        // Only attempt to determine region specific endpoint if virtual host style requests are enabled
+                        if(!this.getDisableDnsBuckets()) {
+                            log.debug("Apply default region {} to endpoint", host.getRegion());
+                            // Apply default region
+                            endpoint = createRegionSpecificEndpoint(host, host.getRegion());
+                        }
                     }
                 }
             }
-        }
-        log.debug("Set endpoint to {}", endpoint);
-        // Virtual host style endpoint including bucket name
-        String hostname = endpoint;
-        String resource = String.valueOf(Path.DELIMITER);
-        if(!this.getDisableDnsBuckets()) {
-            // Virtual host style requests enabled in connection profile
-            if(StringUtils.isNotBlank(bucketName)) {
-                if(ServiceUtils.isBucketNameValidDNSName(bucketName)) {
-                    hostname = String.format("%s.%s", bucketName, endpoint);
+            log.debug("Set endpoint to {}", endpoint);
+            // Update hostname after potential endpoint changes
+            hostname = endpoint;
+            if(!this.getDisableDnsBuckets()) {
+                // Virtual host style requests enabled in connection profile
+                if(StringUtils.isNotBlank(bucketName)) {
+                    if(ServiceUtils.isBucketNameValidDNSName(bucketName)) {
+                        hostname = String.format("%s.%s", bucketName, endpoint);
+                    }
+                    else {
+                        // Add bucket name to path
+                        resource += bucketName + Path.DELIMITER;
+                    }
                 }
-                else {
+            }
+            else {
+                if(StringUtils.isNotBlank(bucketName)) {
                     // Add bucket name to path
                     resource += bucketName + Path.DELIMITER;
                 }
-            }
-        }
-        else {
-            if(StringUtils.isNotBlank(bucketName)) {
-                // Add bucket name to path
-                resource += bucketName + Path.DELIMITER;
             }
         }
         final HttpUriRequest request;
@@ -438,5 +485,17 @@ public class RequestEntityRestStorageService extends RestS3Service {
             return ServiceUtils.findBucketNameInHostname(hostname, host.getProtocol().getDefaultHostname());
         }
         return null;
+    }
+
+    /**
+     * Extracts the Access Point name from the hostname if it's an Access Point hostname.
+     * @param host The host configuration
+     * @return The Access Point name, or null if not an Access Point hostname
+     */
+    public static String findAccessPointInHostname(final Host host) {
+        if(host == null || StringUtils.isBlank(host.getHostname())) {
+            return null;
+        }
+        return S3AccessPointHostnameParser.extractAccessPointName(host.getHostname());
     }
 }
