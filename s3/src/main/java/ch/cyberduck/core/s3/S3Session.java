@@ -120,6 +120,12 @@ public class S3Session extends HttpSession<RequestEntityRestStorageService> {
 
     private S3CredentialsStrategy authentication;
 
+    /**
+     * Cached data source type for Access Point connections.
+     * Values: S3, FSX_ONTAP, FSX_OPENZFS, or null if not an Access Point.
+     */
+    private volatile String accessPointDataSourceType;
+
     private final S3Protocol.AuthenticationHeaderSignatureVersion authenticationHeaderSignatureVersion
             = S3Protocol.AuthenticationHeaderSignatureVersion.getDefault(host.getProtocol());
 
@@ -158,6 +164,24 @@ public class S3Session extends HttpSession<RequestEntityRestStorageService> {
 
     public S3CredentialsStrategy getAuthentication() {
         return authentication;
+    }
+
+    /**
+     * Returns the cached Access Point data source type.
+     * <p>
+     * This value is populated during login when connecting via an Access Point hostname.
+     * Possible values:
+     * <ul>
+     *   <li>{@code S3} - Standard S3 bucket-backed Access Point</li>
+     *   <li>{@code FSX_ONTAP} - FSx for NetApp ONTAP-backed Access Point</li>
+     *   <li>{@code FSX_OPENZFS} - FSx for OpenZFS-backed Access Point</li>
+     *   <li>{@code null} - Not connected via Access Point</li>
+     * </ul>
+     *
+     * @return The data source type, or null if not an Access Point connection
+     */
+    public String getAccessPointDataSourceType() {
+        return accessPointDataSourceType;
     }
 
     /**
@@ -317,6 +341,8 @@ public class S3Session extends HttpSession<RequestEntityRestStorageService> {
                 log.debug("Set region to {} from Access Point hostname", region);
                 preferences.setProperty("s3.location", region);
             }
+            // Detect and cache the Access Point data source type
+            this.detectAccessPointDataSourceType(region);
             // For Access Points, we've verified credentials via STS
             // Skip object listing during login - it will happen when browsing
             return;
@@ -343,6 +369,54 @@ public class S3Session extends HttpSession<RequestEntityRestStorageService> {
                 log.debug("Set default region to {} determined from {}", location, home);
                 preferences.setProperty("s3.location", location.getIdentifier());
             }
+        }
+    }
+
+    /**
+     * Detects and caches the data source type for an Access Point connection.
+     * <p>
+     * For standard Access Point hostnames (containing account ID), this method calls
+     * the S3 Control GetAccessPoint API to retrieve the actual data source type.
+     * For alias hostnames, it uses pattern matching to detect FSx-backed Access Points.
+     *
+     * @param region The AWS region extracted from the Access Point hostname
+     */
+    private void detectAccessPointDataSourceType(final String region) {
+        final String hostname = host.getHostname();
+        
+        // For alias hostnames, detect from the hostname pattern
+        if(S3AccessPointHostnameParser.isAccessPointAlias(hostname)) {
+            if(S3AccessPointHostnameParser.isFsxBackedAccessPoint(hostname)) {
+                // FSx-backed alias detected, but we can't distinguish ONTAP vs OpenZFS from alias alone
+                // Try to call the API if we have the account ID, otherwise default to FSX_ONTAP
+                log.debug("Detected FSx-backed Access Point from alias hostname: {}", hostname);
+                this.accessPointDataSourceType = S3AccessPointService.DATA_SOURCE_FSX_ONTAP;
+            }
+            else {
+                this.accessPointDataSourceType = S3AccessPointService.DATA_SOURCE_S3;
+            }
+            log.debug("Set Access Point data source type to {} from alias pattern", accessPointDataSourceType);
+            return;
+        }
+        
+        // For standard hostnames, call the S3 Control API
+        final String accessPointName = S3AccessPointHostnameParser.extractAccessPointName(hostname);
+        final String accountId = S3AccessPointHostnameParser.extractAccountId(hostname);
+        
+        if(accessPointName != null && accountId != null && region != null) {
+            try {
+                final S3AccessPointService service = new S3AccessPointService(this);
+                this.accessPointDataSourceType = service.getDataSourceType(accessPointName, accountId, region);
+                log.debug("Retrieved Access Point data source type {} from API", accessPointDataSourceType);
+            }
+            catch(BackgroundException e) {
+                log.warn("Failed to retrieve Access Point data source type, defaulting to S3: {}", e.getMessage());
+                this.accessPointDataSourceType = S3AccessPointService.DATA_SOURCE_S3;
+            }
+        }
+        else {
+            log.debug("Could not extract Access Point details from hostname, defaulting to S3");
+            this.accessPointDataSourceType = S3AccessPointService.DATA_SOURCE_S3;
         }
     }
 
